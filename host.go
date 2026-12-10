@@ -138,5 +138,8 @@ func decodeTicket(s string) (peer.AddrInfo, error) {
 	if err := ai.UnmarshalJSON(b); err != nil {
 		return ai, fmt.Errorf("invalid ticket: %w", err)
 	}
+	if err := ai.ID.Validate(); err != nil {
+		return ai, fmt.Errorf("invalid ticket: %w", err)
+	}
 	return ai, nil
 }
