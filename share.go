@@ -156,7 +156,9 @@ type rootedFS struct{ root string }
 func (r rootedFS) dir() webdav.Dir { return webdav.Dir(r.root) }
 
 // check resolves the deepest existing ancestor of name, so a new file
-// created under a symlinked directory is caught too.
+// created under a symlinked directory is caught too. A dangling symlink
+// has no resolved path yet, but creating a file through it would write to
+// its target, so it is refused rather than treated as a missing file.
 func (r rootedFS) check(name string) error {
 	p := filepath.Join(r.root, filepath.FromSlash(path.Clean("/"+name)))
 	for {
@@ -169,6 +171,9 @@ func (r rootedFS) check(name string) error {
 		}
 		if !errors.Is(err, fs.ErrNotExist) || p == r.root {
 			return err
+		}
+		if _, lerr := os.Lstat(p); lerr == nil {
+			return fs.ErrPermission
 		}
 		p = filepath.Dir(p)
 	}
