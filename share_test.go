@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,13 +59,9 @@ func mountURL(t *testing.T, client host.Host, target peer.AddrInfo) string {
 	if err := client.Connect(ctx, target); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go forward(context.Background(), client, target.ID, ln)
-	return "http://" + ln.Addr().String()
+	srv := httptest.NewServer(newMountHandler(client, target.ID))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 func do(t *testing.T, method, url string) (int, string) {

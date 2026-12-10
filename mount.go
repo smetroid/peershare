@@ -4,13 +4,15 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
+	"net/http"
+	"net/http/httputil"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/host"
-	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/peerstore"
 )
@@ -60,45 +62,72 @@ func runMount(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	go func() { <-ctx.Done(); ln.Close() }()
+	if a, ok := ln.Addr().(*net.TCPAddr); ok && !a.IP.IsLoopback() {
+		log.Printf("warning: %s is not a loopback address; anyone who can reach it can read the share", ln.Addr())
+	}
+
+	srv := &http.Server{
+		Handler:           newMountHandler(h, target.ID),
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	go func() { <-ctx.Done(); srv.Close() }()
 
 	fmt.Printf("Connected to %s as %s\n", target.ID, h.ID())
 	fmt.Printf("Mount http://%s\n  macOS Finder: Go > Connect to Server (Cmd-K)\n", ln.Addr())
-	err = forward(ctx, h, target.ID, ln)
+	err = srv.Serve(ln)
 	if ctx.Err() != nil {
 		return nil
 	}
 	return err
 }
 
-// forward carries each local TCP connection over its own stream to the share.
-func forward(ctx context.Context, h host.Host, target peer.ID, ln net.Listener) error {
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			return err
-		}
-		go func() {
-			s, err := h.NewStream(ctx, target, protocolID)
-			if err != nil {
-				log.Printf("open stream: %v", err)
-				c.Close()
-				return
-			}
-			pipe(c, s)
-		}()
+// newMountHandler proxies local HTTP requests to the share, one libp2p
+// stream per upstream connection.
+//
+// Requests whose Host is a DNS name other than localhost are refused. A web
+// page can only reach the loopback listener through DNS rebinding, which
+// always arrives with the attacker's hostname, while WebDAV clients connect
+// to an IP address or localhost.
+func newMountHandler(h host.Host, target peer.ID) http.Handler {
+	proxy := &httputil.ReverseProxy{
+		// The Host header is kept: WebDAV compares it with the host in
+		// the Destination header of COPY and MOVE.
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.Out.URL.Scheme = "http"
+			r.Out.URL.Host = target.String()
+		},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				s, err := h.NewStream(ctx, target, protocolID)
+				if err != nil {
+					return nil, err
+				}
+				return streamConn{s}, nil
+			},
+			DisableCompression:  true,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     90 * time.Second,
+		},
 	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localHost(r.Host) {
+			http.Error(w, "use localhost or an IP address to reach this mount", http.StatusForbidden)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
 }
 
-func pipe(c net.Conn, s network.Stream) {
-	done := make(chan struct{})
-	go func() {
-		io.Copy(s, c)
-		s.CloseWrite()
-		close(done)
-	}()
-	io.Copy(c, s)
-	c.Close()
-	<-done
-	s.Close()
+// localHost reports whether a Host header names localhost or an IP address.
+func localHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = strings.Trim(hostport, "[]")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	// A zone such as fe80::1%en0 is valid in a URL but not to ParseIP.
+	host, _, _ = strings.Cut(host, "%")
+	return net.ParseIP(host) != nil
 }
