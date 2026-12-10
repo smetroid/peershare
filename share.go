@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -22,24 +23,21 @@ import (
 	"golang.org/x/net/webdav"
 )
 
-func runShare(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("share", flag.ExitOnError)
-	identity := fs.String("identity", defaultIdentityPath(), "private key file (created if missing)")
-	writable := fs.Bool("rw", false, "allow allowed peers to write, rename and delete")
+func runShare(ctx context.Context, args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("share", flag.ContinueOnError)
+	identity := flags.String("identity", defaultIdentityPath(), "private key file (created if missing)")
+	writable := flags.Bool("rw", false, "allow allowed peers to write, rename and delete")
 	var allow, relayAddrs, listen, announceAddrs listFlag
-	fs.Var(&allow, "allow", "peer ID allowed to access the share (repeatable, required)")
-	fs.Var(&relayAddrs, "relay", "relay multiaddr ending in /p2p/<id> (repeatable)")
-	fs.Var(&listen, "listen", "libp2p listen multiaddr (repeatable)")
-	fs.Var(&announceAddrs, "announce", "extra multiaddr to put in the ticket, e.g. /dns4/share.example.com/tcp/443/wss (repeatable)")
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: peershare share [flags] <dir>")
-		fs.PrintDefaults()
+	flags.Var(&allow, "allow", "peer ID allowed to access the share (repeatable, required)")
+	flags.Var(&relayAddrs, "relay", "relay multiaddr ending in /p2p/<id> (repeatable)")
+	flags.Var(&listen, "listen", "libp2p listen multiaddr (repeatable)")
+	flags.Var(&announceAddrs, "announce", "extra multiaddr to put in the ticket, e.g. /dns4/share.example.com/tcp/443/wss (repeatable)")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "Usage: peershare share [flags] <dir>")
+		flags.PrintDefaults()
 	}
-	fs.Parse(args)
-
-	if fs.NArg() != 1 {
-		fs.Usage()
-		os.Exit(2)
+	if err := parseFlags(flags, args, 1); err != nil {
+		return err
 	}
 	if len(allow) == 0 {
 		return errors.New("at least one -allow <peer ID> is required")
@@ -70,7 +68,7 @@ func runShare(ctx context.Context, args []string) error {
 	}
 	defer h.Close()
 
-	srv, err := serveShare(h, fs.Arg(0), allowed, *writable)
+	srv, err := serveShare(h, flags.Arg(0), allowed, *writable)
 	if err != nil {
 		return err
 	}
@@ -88,8 +86,8 @@ func runShare(ctx context.Context, args []string) error {
 	if *writable {
 		mode = "read-write"
 	}
-	fmt.Printf("Sharing %s (%s) as %s\n", fs.Arg(0), mode, h.ID())
-	fmt.Printf("Give this to the allowed peer:\n\n  peershare mount %s\n\n", ticket)
+	fmt.Fprintf(stdout, "Sharing %s (%s) as %s\n", flags.Arg(0), mode, h.ID())
+	fmt.Fprintf(stdout, "Give this to the allowed peer:\n\n  peershare mount %s\n\n", ticket)
 
 	<-ctx.Done()
 	return nil

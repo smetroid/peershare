@@ -4,11 +4,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"os"
 	"strings"
 	"time"
 
@@ -17,23 +17,20 @@ import (
 	"github.com/libp2p/go-libp2p/core/peerstore"
 )
 
-func runMount(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("mount", flag.ExitOnError)
-	identity := fs.String("identity", defaultIdentityPath(), "private key file (created if missing)")
-	addr := fs.String("addr", "127.0.0.1:8484", "local address for the WebDAV server")
+func runMount(ctx context.Context, args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("mount", flag.ContinueOnError)
+	identity := flags.String("identity", defaultIdentityPath(), "private key file (created if missing)")
+	addr := flags.String("addr", "127.0.0.1:8484", "local address for the WebDAV server")
 	var relayAddrs listFlag
-	fs.Var(&relayAddrs, "relay", "relay multiaddr ending in /p2p/<id> (repeatable)")
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: peershare mount [flags] <ticket>")
-		fs.PrintDefaults()
+	flags.Var(&relayAddrs, "relay", "relay multiaddr ending in /p2p/<id> (repeatable)")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "Usage: peershare mount [flags] <ticket>")
+		flags.PrintDefaults()
 	}
-	fs.Parse(args)
-
-	if fs.NArg() != 1 {
-		fs.Usage()
-		os.Exit(2)
+	if err := parseFlags(flags, args, 1); err != nil {
+		return err
 	}
-	target, err := decodeTicket(fs.Arg(0))
+	target, err := decodeTicket(flags.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -72,8 +69,8 @@ func runMount(ctx context.Context, args []string) error {
 	}
 	go func() { <-ctx.Done(); srv.Close() }()
 
-	fmt.Printf("Connected to %s as %s\n", target.ID, h.ID())
-	fmt.Printf("Mount http://%s\n  macOS Finder: Go > Connect to Server (Cmd-K)\n", ln.Addr())
+	fmt.Fprintf(stdout, "Connected to %s as %s\n", target.ID, h.ID())
+	fmt.Fprintf(stdout, "Mount http://%s\n  macOS Finder: Go > Connect to Server (Cmd-K)\n", ln.Addr())
 	err = srv.Serve(ln)
 	if ctx.Err() != nil {
 		return nil

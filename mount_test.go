@@ -101,7 +101,7 @@ func TestMountHandler(t *testing.T) {
 	})
 
 	t.Run("many sequential requests reuse streams", func(t *testing.T) {
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			if code, body := request(t, http.MethodGet, url+"/hello.txt", "", nil); code != 200 || body != "hi" {
 				t.Fatalf("request %d = %d %q", i, code, body)
 			}

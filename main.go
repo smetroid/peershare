@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -38,35 +40,61 @@ func main() {
 	var err error
 	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
 	case "id":
-		err = runID(args)
+		err = runID(args, os.Stdout)
 	case "share":
-		err = runShare(ctx, args)
+		err = runShare(ctx, args, os.Stdout)
 	case "mount":
-		err = runMount(ctx, args)
+		err = runMount(ctx, args, os.Stdout)
 	case "relay":
-		err = runRelay(ctx, args)
+		err = runRelay(ctx, args, os.Stdout)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if err != nil {
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+	case errors.Is(err, errUsage):
+		os.Exit(2)
+	default:
 		fmt.Fprintln(os.Stderr, "peershare:", err)
 		os.Exit(1)
 	}
 }
 
-func runID(args []string) error {
-	fs := flag.NewFlagSet("id", flag.ExitOnError)
-	identity := fs.String("identity", defaultIdentityPath(), "private key file (created if missing)")
-	fs.Parse(args)
+// errUsage means the command line was wrong and the usage has already been
+// printed.
+var errUsage = errors.New("usage")
+
+// parseFlags parses args and requires exactly wantArgs positional arguments.
+// It returns flag.ErrHelp for -h and errUsage after printing usage.
+func parseFlags(flags *flag.FlagSet, args []string, wantArgs int) error {
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return errUsage
+	}
+	if flags.NArg() != wantArgs {
+		flags.Usage()
+		return errUsage
+	}
+	return nil
+}
+
+func runID(args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("id", flag.ContinueOnError)
+	identity := flags.String("identity", defaultIdentityPath(), "private key file (created if missing)")
+	if err := parseFlags(flags, args, 0); err != nil {
+		return err
+	}
 
 	id, err := loadPeerID(*identity)
 	if err != nil {
 		return err
 	}
-	fmt.Println(id)
+	fmt.Fprintln(stdout, id)
 	return nil
 }
 

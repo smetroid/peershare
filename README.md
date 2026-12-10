@@ -257,3 +257,8 @@ goes to `dist/`.
 - The symlink check runs before each operation, not atomically with it.
 - Read-only shares refuse all writes, including the `._*` and `.DS_Store`
   files Finder tries to create. Finder still browses and copies normally.
+- `mount` has no authentication of its own: anyone who can reach its local
+  address can read the share. It binds to `127.0.0.1` by default and warns if
+  you pick another address with `-addr`. It also refuses requests whose Host
+  is a DNS name other than `localhost`, which blocks DNS rebinding from a web
+  page, so mount it by `localhost` or an IP address, not a hostname.

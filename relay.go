@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -12,13 +13,15 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 )
 
-func runRelay(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("relay", flag.ExitOnError)
-	identity := fs.String("identity", defaultIdentityPath(), "private key file (created if missing)")
+func runRelay(ctx context.Context, args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("relay", flag.ContinueOnError)
+	identity := flags.String("identity", defaultIdentityPath(), "private key file (created if missing)")
 	var allow, listen listFlag
-	fs.Var(&allow, "allow", "peer ID allowed to reserve a slot, i.e. a sharer (repeatable, required)")
-	fs.Var(&listen, "listen", "listen multiaddr (default tcp and quic on port 4001)")
-	fs.Parse(args)
+	flags.Var(&allow, "allow", "peer ID allowed to reserve a slot, i.e. a sharer (repeatable, required)")
+	flags.Var(&listen, "listen", "listen multiaddr (default tcp and quic on port 4001)")
+	if err := parseFlags(flags, args, 0); err != nil {
+		return err
+	}
 
 	if len(allow) == 0 {
 		return errors.New("at least one -allow <peer ID> is required")
@@ -48,10 +51,10 @@ func runRelay(ctx context.Context, args []string) error {
 	}
 	defer h.Close()
 
-	fmt.Println("Relay running. Use one of these with -relay (swap in your public address):")
+	fmt.Fprintln(stdout, "Relay running. Use one of these with -relay (swap in your public address):")
 	addrs, _ := peer.AddrInfoToP2pAddrs(&peer.AddrInfo{ID: h.ID(), Addrs: h.Addrs()})
 	for _, a := range addrs {
-		fmt.Println(" ", a)
+		fmt.Fprintln(stdout, " ", a)
 	}
 	<-ctx.Done()
 	return nil

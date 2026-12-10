@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -59,20 +59,11 @@ func TestRunID(t *testing.T) {
 
 	run := func() string {
 		t.Helper()
-		old := os.Stdout
-		r, w, err := os.Pipe()
-		if err != nil {
+		var out bytes.Buffer
+		if err := runID([]string{"-identity", path}, &out); err != nil {
 			t.Fatal(err)
 		}
-		os.Stdout = w
-		err = runID([]string{"-identity", path})
-		os.Stdout = old
-		w.Close()
-		out, _ := io.ReadAll(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(string(out))
+		return strings.TrimSpace(out.String())
 	}
 
 	first := run()
