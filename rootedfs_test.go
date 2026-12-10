@@ -111,6 +111,18 @@ func TestRootedFSCheck(t *testing.T) {
 	}
 }
 
+func TestRootedFSFilesystemRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no single filesystem root on windows")
+	}
+	r := rootedFS{root: "/"}
+	for _, name := range []string{"/", "/etc", "/nonexistent-peershare-dir/new.txt"} {
+		if err := r.check(name); err != nil {
+			t.Errorf("check(%q) with root / = %v, want nil", name, err)
+		}
+	}
+}
+
 func TestRootedFSOperations(t *testing.T) {
 	tr := newTree(t)
 	r := rootedFS{root: tr.root}

@@ -161,10 +161,12 @@ func (r rootedFS) dir() webdav.Dir { return webdav.Dir(r.root) }
 // its target, so it is refused rather than treated as a missing file.
 func (r rootedFS) check(name string) error {
 	p := filepath.Join(r.root, filepath.FromSlash(path.Clean("/"+name)))
+	// A filesystem root already ends in a separator.
+	prefix := strings.TrimSuffix(r.root, string(filepath.Separator)) + string(filepath.Separator)
 	for {
 		real, err := filepath.EvalSymlinks(p)
 		if err == nil {
-			if real != r.root && !strings.HasPrefix(real, r.root+string(filepath.Separator)) {
+			if real != r.root && !strings.HasPrefix(real, prefix) {
 				return fs.ErrPermission
 			}
 			return nil
