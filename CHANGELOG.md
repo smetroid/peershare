@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/smetroid/peershare/compare/v0.3.0...v0.3.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* harden share and mount, add tests, split into internal packages ([#14](https://github.com/smetroid/peershare/issues/14)) ([00f3067](https://github.com/smetroid/peershare/commit/00f3067b517538c3dec2b8db7dce0b115d253ada))
+
 ## [0.3.0](https://github.com/smetroid/peershare/compare/v0.2.1...v0.3.0) (2026-11-22)
 
 
