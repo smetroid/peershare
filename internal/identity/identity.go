@@ -1,4 +1,4 @@
-package main
+package identity
 
 import (
 	"crypto/rand"
@@ -11,7 +11,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
-func defaultIdentityPath() string {
+func DefaultPath() string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
@@ -19,9 +19,9 @@ func defaultIdentityPath() string {
 	return filepath.Join(dir, "peershare", "identity.key")
 }
 
-// loadIdentity reads the Ed25519 key at path, creating it on first use.
+// Load reads the Ed25519 key at path, creating it on first use.
 // The peer ID other people allow is derived from this key.
-func loadIdentity(path string) (crypto.PrivKey, error) {
+func Load(path string) (crypto.PrivKey, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
 		return crypto.UnmarshalPrivateKey(b)
@@ -51,8 +51,8 @@ func loadIdentity(path string) (crypto.PrivKey, error) {
 	return sk, f.Close()
 }
 
-func loadPeerID(path string) (peer.ID, error) {
-	sk, err := loadIdentity(path)
+func LoadPeerID(path string) (peer.ID, error) {
+	sk, err := Load(path)
 	if err != nil {
 		return "", err
 	}

@@ -1,11 +1,11 @@
-package main
+// Package share serves a directory as WebDAV to the libp2p peers on an
+// allowlist.
+package share
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -21,82 +21,14 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"golang.org/x/net/webdav"
+
+	"github.com/smetroid/peershare/internal/p2p"
 )
 
-func runShare(ctx context.Context, args []string, stdout io.Writer) error {
-	flags := flag.NewFlagSet("share", flag.ContinueOnError)
-	identity := flags.String("identity", defaultIdentityPath(), "private key file (created if missing)")
-	writable := flags.Bool("rw", false, "allow allowed peers to write, rename and delete")
-	var allow, relayAddrs, listen, announceAddrs listFlag
-	flags.Var(&allow, "allow", "peer ID allowed to access the share (repeatable, required)")
-	flags.Var(&relayAddrs, "relay", "relay multiaddr ending in /p2p/<id> (repeatable)")
-	flags.Var(&listen, "listen", "libp2p listen multiaddr (repeatable)")
-	flags.Var(&announceAddrs, "announce", "extra multiaddr to put in the ticket, e.g. /dns4/share.example.com/tcp/443/wss (repeatable)")
-	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: peershare share [flags] <dir>")
-		flags.PrintDefaults()
-	}
-	if err := parseFlags(flags, args, 1); err != nil {
-		return err
-	}
-	if len(allow) == 0 {
-		return errors.New("at least one -allow <peer ID> is required")
-	}
-	allowed, err := parsePeerIDs(allow)
-	if err != nil {
-		return err
-	}
-	relays, err := parseRelays(relayAddrs)
-	if err != nil {
-		return err
-	}
-	announce, err := parseAnnounce(announceAddrs)
-	if err != nil {
-		return err
-	}
-	if len(listen) == 0 {
-		listen = defaultListen
-	}
-	sk, err := loadIdentity(*identity)
-	if err != nil {
-		return err
-	}
-
-	h, err := newPeerHost(sk, listen, relays)
-	if err != nil {
-		return err
-	}
-	defer h.Close()
-
-	srv, err := serveShare(h, flags.Arg(0), allowed, *writable)
-	if err != nil {
-		return err
-	}
-	defer srv.Close()
-
-	if err := connectRelays(ctx, h, relays); err != nil {
-		return err
-	}
-	addrs := append(append(announce, h.Addrs()...), circuitAddrs(relays)...)
-	ticket, err := encodeTicket(peer.AddrInfo{ID: h.ID(), Addrs: addrs})
-	if err != nil {
-		return err
-	}
-	mode := "read-only"
-	if *writable {
-		mode = "read-write"
-	}
-	fmt.Fprintf(stdout, "Sharing %s (%s) as %s\n", flags.Arg(0), mode, h.ID())
-	fmt.Fprintf(stdout, "Give this to the allowed peer:\n\n  peershare mount %s\n\n", ticket)
-
-	<-ctx.Done()
-	return nil
-}
-
-// serveShare serves dir as WebDAV to streams from allowed peers. libp2p
+// Serve serves dir as WebDAV to streams from allowed peers. libp2p
 // authenticates the remote peer's key during the handshake, so the peer ID
 // checked here is proven, not claimed.
-func serveShare(h host.Host, dir string, allowed map[peer.ID]bool, writable bool) (*http.Server, error) {
+func Serve(h host.Host, dir string, allowed map[peer.ID]bool, writable bool) (*http.Server, error) {
 	root, err := filepath.Abs(dir)
 	if err == nil {
 		root, err = filepath.EvalSymlinks(root)
@@ -111,7 +43,7 @@ func serveShare(h host.Host, dir string, allowed map[peer.ID]bool, writable bool
 	}
 
 	ln := newStreamListener()
-	h.SetStreamHandler(protocolID, func(s network.Stream) {
+	h.SetStreamHandler(p2p.ProtocolID, func(s network.Stream) {
 		remote := s.Conn().RemotePeer()
 		if !allowed[remote] {
 			log.Printf("rejected peer %s", remote)
@@ -122,14 +54,16 @@ func serveShare(h host.Host, dir string, allowed map[peer.ID]bool, writable bool
 	})
 
 	srv := &http.Server{
-		Handler:           newShareHandler(root, writable),
+		Handler:           NewHandler(root, writable),
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 	go srv.Serve(ln)
 	return srv, nil
 }
 
-func newShareHandler(root string, writable bool) http.Handler {
+// NewHandler returns the WebDAV handler for root. Unless writable is set it
+// answers only read methods.
+func NewHandler(root string, writable bool) http.Handler {
 	dav := &webdav.Handler{
 		FileSystem: rootedFS{root: root},
 		LockSystem: webdav.NewMemLS(),
@@ -231,7 +165,7 @@ func newStreamListener() *streamListener {
 
 func (l *streamListener) push(s network.Stream) {
 	select {
-	case l.conns <- streamConn{s}:
+	case l.conns <- p2p.StreamConn{Stream: s}:
 	case <-l.closed:
 		s.Reset()
 	}
@@ -251,14 +185,9 @@ func (l *streamListener) Close() error {
 	return nil
 }
 
-func (l *streamListener) Addr() net.Addr { return peerAddr("") }
+func (l *streamListener) Addr() net.Addr { return addr{} }
 
-type streamConn struct{ network.Stream }
+type addr struct{}
 
-func (c streamConn) LocalAddr() net.Addr  { return peerAddr(c.Conn().LocalPeer()) }
-func (c streamConn) RemoteAddr() net.Addr { return peerAddr(c.Conn().RemotePeer()) }
-
-type peerAddr peer.ID
-
-func (a peerAddr) Network() string { return "libp2p" }
-func (a peerAddr) String() string  { return peer.ID(a).String() }
+func (addr) Network() string { return "libp2p" }
+func (addr) String() string  { return "" }

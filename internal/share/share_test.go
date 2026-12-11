@@ -1,4 +1,4 @@
-package main
+package share
 
 import (
 	"context"
@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/network"
+
+	"github.com/smetroid/peershare/internal/p2p"
+	"github.com/smetroid/peershare/internal/testutil"
 )
 
 // tree is a share root with files, links that stay inside the root, and
@@ -188,34 +191,12 @@ func TestRootedFSOperations(t *testing.T) {
 	tr.outsideUntouched(t)
 }
 
-// newHandlerServer serves newShareHandler over plain HTTP, without libp2p.
+// newHandlerServer serves NewHandler over plain HTTP, without libp2p.
 func newHandlerServer(t *testing.T, root string, writable bool) string {
 	t.Helper()
-	srv := httptest.NewServer(newShareHandler(root, writable))
+	srv := httptest.NewServer(NewHandler(root, writable))
 	t.Cleanup(srv.Close)
 	return srv.URL
-}
-
-func request(t *testing.T, method, url, body string, headers map[string]string) (int, string) {
-	t.Helper()
-	var rd io.Reader
-	if body != "" {
-		rd = strings.NewReader(body)
-	}
-	req, err := http.NewRequest(method, url, rd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(b)
 }
 
 func TestReadOnlyHandler(t *testing.T) {
@@ -231,7 +212,7 @@ func TestReadOnlyHandler(t *testing.T) {
 		{http.MethodOptions, 200},
 		{"PROPFIND", http.StatusMultiStatus},
 	} {
-		if code, _ := request(t, tc.method, url+"/hello.txt", "", nil); code != tc.want {
+		if code, _ := testutil.Request(t, tc.method, url+"/hello.txt", "", nil); code != tc.want {
 			t.Errorf("%s = %d, want %d", tc.method, code, tc.want)
 		}
 	}
@@ -252,7 +233,7 @@ func TestReadOnlyHandler(t *testing.T) {
 		{"put", "/hello.txt"}, // not the PUT method, but must not slip through either
 		{"BOGUS", "/hello.txt"},
 	} {
-		code, _ := request(t, tc.method, url+tc.path, "changed", dest)
+		code, _ := testutil.Request(t, tc.method, url+tc.path, "changed", dest)
 		if code != http.StatusForbidden {
 			t.Errorf("%s %s on read-only share = %d, want 403", tc.method, tc.path, code)
 		}
@@ -273,13 +254,13 @@ func TestReadOnlyHandlerBlocksEscape(t *testing.T) {
 	url := newHandlerServer(t, tr.root, false)
 
 	for _, p := range []string{"/escape/secret.txt", "/escape-file", "/inside/../escape/secret.txt"} {
-		code, body := request(t, http.MethodGet, url+p, "", nil)
+		code, body := testutil.Request(t, http.MethodGet, url+p, "", nil)
 		if code == 200 || strings.Contains(body, "secret") {
 			t.Errorf("GET %s = %d %q, want refusal", p, code, body)
 		}
 	}
 	// A listing must succeed, skip the escaping links, and not follow them.
-	code, body := request(t, "PROPFIND", url+"/", "", map[string]string{"Depth": "infinity"})
+	code, body := testutil.Request(t, "PROPFIND", url+"/", "", map[string]string{"Depth": "infinity"})
 	if code != http.StatusMultiStatus {
 		t.Fatalf("PROPFIND / = %d, want 207: %s", code, body)
 	}
@@ -299,19 +280,19 @@ func TestWritableHandler(t *testing.T) {
 		return string(b)
 	}
 
-	if code, _ := request(t, http.MethodPut, url+"/new.txt", "data", nil); code != http.StatusCreated {
+	if code, _ := testutil.Request(t, http.MethodPut, url+"/new.txt", "data", nil); code != http.StatusCreated {
 		t.Errorf("PUT = %d, want 201", code)
 	}
 	if got := read("new.txt"); got != "data" {
 		t.Errorf("new.txt = %q, want data", got)
 	}
-	if code, _ := request(t, "MKCOL", url+"/dir", "", nil); code != http.StatusCreated {
+	if code, _ := testutil.Request(t, "MKCOL", url+"/dir", "", nil); code != http.StatusCreated {
 		t.Errorf("MKCOL = %d, want 201", code)
 	}
-	if code, _ := request(t, "COPY", url+"/new.txt", "", map[string]string{"Destination": url + "/dir/copy.txt"}); code != http.StatusCreated {
+	if code, _ := testutil.Request(t, "COPY", url+"/new.txt", "", map[string]string{"Destination": url + "/dir/copy.txt"}); code != http.StatusCreated {
 		t.Errorf("COPY = %d, want 201", code)
 	}
-	if code, _ := request(t, "MOVE", url+"/dir/copy.txt", "", map[string]string{"Destination": url + "/moved.txt"}); code != http.StatusCreated {
+	if code, _ := testutil.Request(t, "MOVE", url+"/dir/copy.txt", "", map[string]string{"Destination": url + "/moved.txt"}); code != http.StatusCreated {
 		t.Errorf("MOVE = %d, want 201", code)
 	}
 	if got := read("moved.txt"); got != "data" {
@@ -320,7 +301,7 @@ func TestWritableHandler(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tr.root, "dir", "copy.txt")); err == nil {
 		t.Error("MOVE left the source behind")
 	}
-	if code, _ := request(t, http.MethodDelete, url+"/moved.txt", "", nil); code != http.StatusNoContent {
+	if code, _ := testutil.Request(t, http.MethodDelete, url+"/moved.txt", "", nil); code != http.StatusNoContent {
 		t.Errorf("DELETE = %d, want 204", code)
 	}
 	if _, err := os.Stat(filepath.Join(tr.root, "moved.txt")); err == nil {
@@ -351,7 +332,7 @@ func TestWritableHandlerBlocksEscape(t *testing.T) {
 		{"PUT via inside link then dotdot", "PUT", "/inside/../escape/planted.txt", "x", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, _ := request(t, tc.method, url+tc.path, tc.body, tc.hdr)
+			code, _ := testutil.Request(t, tc.method, url+tc.path, tc.body, tc.hdr)
 			if code < 400 {
 				t.Errorf("%s %s = %d, want refusal", tc.method, tc.path, code)
 			}
@@ -374,11 +355,11 @@ func TestWritableHandlerPathTraversal(t *testing.T) {
 	url := newHandlerServer(t, tr.root, true)
 	parent := filepath.Dir(tr.root)
 
-	request(t, http.MethodPut, url+"/../../planted.txt", "x", nil)
+	testutil.Request(t, http.MethodPut, url+"/../../planted.txt", "x", nil)
 	if _, err := os.Lstat(filepath.Join(parent, "planted.txt")); err == nil {
 		t.Error("PUT with .. wrote outside the root")
 	}
-	request(t, http.MethodPut, url+"/sub/%2e%2e/%2e%2e/planted2.txt", "x", nil)
+	testutil.Request(t, http.MethodPut, url+"/sub/%2e%2e/%2e%2e/planted2.txt", "x", nil)
 	if _, err := os.Lstat(filepath.Join(parent, "planted2.txt")); err == nil {
 		t.Error("PUT with encoded .. wrote outside the root")
 	}
@@ -403,7 +384,7 @@ func TestStreamListener(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sc, ok := c.(streamConn); !ok || sc.Stream != network.Stream(s) {
+		if sc, ok := c.(p2p.StreamConn); !ok || sc.Stream != network.Stream(s) {
 			t.Errorf("Accept returned %v, want the pushed stream", c)
 		}
 	})
@@ -458,12 +439,4 @@ func TestStreamListener(t *testing.T) {
 			t.Errorf("Network() = %q, want libp2p", a.Network())
 		}
 	})
-}
-
-func TestPeerAddr(t *testing.T) {
-	id := newTestHost(t, nil).ID()
-	a := peerAddr(id)
-	if a.Network() != "libp2p" || a.String() != id.String() {
-		t.Errorf("peerAddr = %s/%s, want libp2p/%s", a.Network(), a.String(), id)
-	}
 }

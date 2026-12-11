@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/smetroid/peershare/internal/identity"
 )
 
 func TestListFlag(t *testing.T) {
@@ -60,14 +62,14 @@ func TestRunID(t *testing.T) {
 	run := func() string {
 		t.Helper()
 		var out bytes.Buffer
-		if err := runID([]string{"-identity", path}, &out); err != nil {
+		if err := runID([]string{"-identity", path}, streams{out: &out, err: io.Discard}); err != nil {
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(out.String())
 	}
 
 	first := run()
-	want, err := loadPeerID(path)
+	want, err := identity.LoadPeerID(path)
 	if err != nil {
 		t.Fatal(err)
 	}

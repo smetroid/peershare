@@ -1,4 +1,6 @@
-package main
+// Package p2p builds libp2p hosts and handles the addresses, relays and
+// tickets that peershare passes between them.
+package p2p
 
 import (
 	"context"
@@ -14,20 +16,20 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 )
 
-// protocolID names the stream protocol carrying WebDAV between peers.
-const protocolID = "/peershare/webdav/1.0.0"
+// ProtocolID names the stream protocol carrying WebDAV between peers.
+const ProtocolID = "/peershare/webdav/1.0.0"
 
-var defaultListen = []string{
+var DefaultListen = []string{
 	"/ip4/0.0.0.0/tcp/0",
 	"/ip4/0.0.0.0/udp/0/quic-v1",
 	"/ip6/::/tcp/0",
 	"/ip6/::/udp/0/quic-v1",
 }
 
-// newPeerHost builds a host for share or mount. With relays it reserves a
+// NewHost builds a host for share or mount. With relays it reserves a
 // slot on them so peers behind NAT can reach it, then upgrades to a direct
 // connection by hole punching when the network allows.
-func newPeerHost(sk crypto.PrivKey, listen []string, relays []peer.AddrInfo) (host.Host, error) {
+func NewHost(sk crypto.PrivKey, listen []string, relays []peer.AddrInfo) (host.Host, error) {
 	opts := []libp2p.Option{
 		libp2p.Identity(sk),
 		libp2p.ListenAddrStrings(listen...),
@@ -43,7 +45,7 @@ func newPeerHost(sk crypto.PrivKey, listen []string, relays []peer.AddrInfo) (ho
 	return libp2p.New(opts...)
 }
 
-func parseRelays(addrs []string) ([]peer.AddrInfo, error) {
+func ParseRelays(addrs []string) ([]peer.AddrInfo, error) {
 	var relays []peer.AddrInfo
 	for _, a := range addrs {
 		ai, err := peer.AddrInfoFromString(a)
@@ -55,11 +57,11 @@ func parseRelays(addrs []string) ([]peer.AddrInfo, error) {
 	return relays, nil
 }
 
-// parseAnnounce parses addresses the share is reachable at but can't see
+// ParseAnnounce parses addresses the share is reachable at but can't see
 // itself, such as a Cloudflare Tunnel hostname in front of a /ws listener.
 // The share's peer ID is added when the ticket is used, so it must not be
 // part of the address.
-func parseAnnounce(addrs []string) ([]ma.Multiaddr, error) {
+func ParseAnnounce(addrs []string) ([]ma.Multiaddr, error) {
 	var out []ma.Multiaddr
 	for _, a := range addrs {
 		m, err := ma.NewMultiaddr(a)
@@ -74,9 +76,9 @@ func parseAnnounce(addrs []string) ([]ma.Multiaddr, error) {
 	return out, nil
 }
 
-// connectRelays fails fast when no relay is reachable. Autorelay then
+// ConnectRelays fails fast when no relay is reachable. Autorelay then
 // reserves a slot on each and keeps the reservation refreshed.
-func connectRelays(ctx context.Context, h host.Host, relays []peer.AddrInfo) error {
+func ConnectRelays(ctx context.Context, h host.Host, relays []peer.AddrInfo) error {
 	var errs []error
 	for _, r := range relays {
 		if err := h.Connect(ctx, r); err != nil {
@@ -92,10 +94,10 @@ func connectRelays(ctx context.Context, h host.Host, relays []peer.AddrInfo) err
 	return nil
 }
 
-// circuitAddrs are the share's addresses through each relay. They are built
+// CircuitAddrs are the share's addresses through each relay. They are built
 // from the relay addresses given on the command line, because libp2p only
 // advertises relay addresses it considers public.
-func circuitAddrs(relays []peer.AddrInfo) []ma.Multiaddr {
+func CircuitAddrs(relays []peer.AddrInfo) []ma.Multiaddr {
 	circuit := ma.StringCast("/p2p-circuit")
 	var addrs []ma.Multiaddr
 	for _, r := range relays {
@@ -107,7 +109,7 @@ func circuitAddrs(relays []peer.AddrInfo) []ma.Multiaddr {
 	return addrs
 }
 
-func parsePeerIDs(ids []string) (map[peer.ID]bool, error) {
+func ParsePeerIDs(ids []string) (map[peer.ID]bool, error) {
 	allowed := make(map[peer.ID]bool, len(ids))
 	for _, s := range ids {
 		id, err := peer.Decode(s)
@@ -121,7 +123,7 @@ func parsePeerIDs(ids []string) (map[peer.ID]bool, error) {
 
 // A ticket is a share's peer ID and addresses, encoded for copy and paste.
 // It is not a secret: access is granted by the share's allowlist.
-func encodeTicket(ai peer.AddrInfo) (string, error) {
+func EncodeTicket(ai peer.AddrInfo) (string, error) {
 	b, err := ai.MarshalJSON()
 	if err != nil {
 		return "", err
@@ -129,7 +131,7 @@ func encodeTicket(ai peer.AddrInfo) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func decodeTicket(s string) (peer.AddrInfo, error) {
+func DecodeTicket(s string) (peer.AddrInfo, error) {
 	var ai peer.AddrInfo
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
