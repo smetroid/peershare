@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -40,13 +41,18 @@ func NewHost(t testing.TB, relays []peer.AddrInfo) host.Host {
 }
 
 // ShareDir creates a directory holding hello.txt ("hi") and a symlink
-// "escape" pointing to a directory outside it that holds secret.txt.
+// "escape" pointing to a directory outside it that holds secret.txt. On
+// Windows, where creating symlinks needs a privilege, the link is left out.
 func ShareDir(t testing.TB) string {
 	t.Helper()
 	dir, outside := t.TempDir(), t.TempDir()
 	WriteFile(t, filepath.Join(dir, "hello.txt"), "hi")
 	WriteFile(t, filepath.Join(outside, "secret.txt"), "secret")
 	if err := os.Symlink(outside, filepath.Join(dir, "escape")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Logf("no escape symlink: %v", err)
+			return dir
+		}
 		t.Fatal(err)
 	}
 	return dir

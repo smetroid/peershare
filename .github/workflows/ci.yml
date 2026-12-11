@@ -9,19 +9,64 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test -race ./...
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files need gofmt -w:"
+            echo "$unformatted"
+            exit 1
+          fi
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
           args: check
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - name: Unit tests
+        run: go test -race -covermode=atomic -coverprofile=unit.out ./internal/...
+      - name: End-to-end tests
+        run: go test -race -covermode=atomic -coverpkg=./internal/... -coverprofile=e2e.out ./test/...
+      - name: Coverage
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          { cat unit.out; tail -n +2 e2e.out; } > coverage.out
+          {
+            echo "## Coverage: $(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')"
+            echo
+            echo '<details><summary>By function</summary>'
+            echo
+            echo '```'
+            go tool cover -func=coverage.out | sed 's#github.com/smetroid/peershare/##'
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: coverage
+          path: coverage.out
 
   # Two peers behind separate NATs, through a relay. The Cloudflare path
   # (e2e/run.sh --cloudflare) depends on a third-party service, so it's run

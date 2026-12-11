@@ -242,7 +242,8 @@ func TestMountErrors(t *testing.T) {
 		{"bad ticket", []string{"mount", "-identity", key, "not-a-ticket"}, "invalid ticket"},
 		{"bad relay", []string{"mount", "-identity", key, "-relay", "/ip4/1.2.3.4/tcp/1", live}, "relay"},
 		{"unreachable sharer", []string{"mount", "-identity", key, "-addr", "127.0.0.1:0", dead}, "connect to " + deadID.String()},
-		{"local address in use", []string{"mount", "-identity", key, "-addr", busy.Addr().String(), live}, "address already in use"},
+		// The error text differs by OS, but always names the address.
+		{"local address in use", []string{"mount", "-identity", key, "-addr", busy.Addr().String(), live}, busy.Addr().String()},
 	})
 }
 
